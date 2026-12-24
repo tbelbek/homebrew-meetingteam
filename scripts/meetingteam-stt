@@ -1,0 +1,19 @@
+#!/bin/bash
+# Local Whisper server (English; Turkish when picked in the menu). Started by `brew services start meetingteam` (or install.sh in dev).
+# Its own small venv: mlx-whisper without torch (torch is only for checkpoint conversion, ~580 MB).
+set -euo pipefail
+export STT_PORT="${STT_PORT:-5057}"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
+HERE="$(cd "$(dirname "$(realpath "$0")")" && pwd)"
+SERVER="$HERE/../libexec/stt_server.py"; [ -f "$SERVER" ] || SERVER="$HERE/../stt/stt_server.py"
+VENV="$HOME/Library/Application Support/meetingteam/stt/venv"
+STAMP="$VENV/.deps-1"     # bump the suffix when the pins change
+if [ ! -f "$STAMP" ]; then
+  rm -rf "$VENV"
+  uv venv -q --python 3.11 "$VENV"
+  uv pip install -q --no-cache --python "$VENV/bin/python" --no-deps mlx-whisper==0.4.3
+  uv pip install -q --no-cache --python "$VENV/bin/python" mlx==0.32.5 numpy==2.4.6 numba==0.68.1 scipy==1.17.1 \
+    tqdm==4.70.1 more-itertools==11.2.1 tiktoken==0.14.0 huggingface_hub==2.7.0
+  touch "$STAMP"
+fi
+exec "$VENV/bin/python" -u "$SERVER"

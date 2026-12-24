@@ -1,0 +1,77 @@
+#!/bin/bash
+# Run once after `brew install`, and again after every `brew upgrade meetingteam`.
+# Assembles ~/Applications/meetingteam.app from the brewed binary and signs it with a local identity
+# (so macOS keeps the permissions you grant across upgrades), then starts it.
+set -euo pipefail
+LIBEXEC="$(cd "$(dirname "$(realpath "$0")")/../libexec" && pwd)"
+APP="$HOME/Applications/meetingteam.app"
+STAGE="$(mktemp -d)/meetingteam.app"
+NAME=meetingteam-dev
+
+mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources"
+cp "$LIBEXEC/meetingteam" "$STAGE/Contents/MacOS/meetingteam"
+cp "$LIBEXEC/Info.plist" "$STAGE/Contents/Info.plist"
+cp "$LIBEXEC/AppIcon.icns" "$LIBEXEC/AppIcon.png" "$STAGE/Contents/Resources/"
+
+if ! security find-identity -p codesigning | grep -qF "\"$NAME\""; then
+  echo "Creating a local code-signing identity (once; macOS may ask for your login password)…"
+  "$LIBEXEC/make-signing-identity.sh" "$NAME"
+fi
+codesign --force --sign "$NAME" "$STAGE"
+codesign --verify "$STAGE"
+
+pkill -x meetingteam 2>/dev/null || true
+for i in $(seq 1 30); do pgrep -x meetingteam >/dev/null || break; sleep 0.5; done
+mkdir -p "$HOME/Applications" "$APP"
+rsync -a --delete "$STAGE/" "$APP/"      # in place: the same path keeps its permissions
+rm -rf "$(dirname "$STAGE")"
+open "$APP"
+
+# Claude (summaries, cards, Build page, Research) runs through the Claude Code CLI. Not installed (e.g. only the
+# Claude desktop app): install it with Anthropic's own installer (~/.local/bin/claude, keeps itself updated).
+CLAUDE="$(command -v claude || true)"
+for c in "$HOME/.local/bin/claude" "$HOME/.claude/local/claude" /opt/homebrew/bin/claude /usr/local/bin/claude; do
+  [ -z "$CLAUDE" ] && [ -x "$c" ] && CLAUDE="$c"
+done
+if [ -z "$CLAUDE" ]; then
+  echo "Installing Claude Code (the claude CLI; summaries and cards need it)…"
+  if curl -fsSL https://claude.ai/install.sh | bash && [ -x "$HOME/.local/bin/claude" ]; then
+    CLAUDE="$HOME/.local/bin/claude"
+  else
+    echo "Claude Code install failed. Install it yourself, then run meetingteam-setup again:"
+    echo "  curl -fsSL https://claude.ai/install.sh | bash"
+  fi
+fi
+# Trust the home folder in Claude Code once (its "Do you trust the files in this folder?" covers subfolders),
+# so meetingteam's sessions under ~/Library and ~/Documents never stop on that question. Only this flag changes.
+if [ -n "$CLAUDE" ]; then
+  /usr/bin/python3 - "$HOME" <<'PY' || echo "Couldn't mark the home folder as trusted in Claude Code (~/.claude.json); harmless."
+import json, os, sys, tempfile
+home = sys.argv[1]; path = os.path.realpath(os.path.join(home, ".claude.json"))   # a symlinked file stays a symlink
+try:
+    with open(path) as f: d = json.load(f)
+except FileNotFoundError:
+    d = {}
+p = d.setdefault("projects", {}).setdefault(home, {})
+if p.get("hasTrustDialogAccepted") is not True:
+    p["hasTrustDialogAccepted"] = True
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".claude.json.")
+    with os.fdopen(fd, "w") as f: json.dump(d, f, indent=2)
+    if os.path.exists(path): os.chmod(tmp, os.stat(path).st_mode & 0o777)
+    os.replace(tmp, path)
+    print("Claude Code: your home folder is now trusted.")
+PY
+fi
+if [ -n "$CLAUDE" ] && ! "$CLAUDE" auth status 2>/dev/null | grep -q '"loggedIn": *true'; then
+  echo "Claude Code is not signed in. Signing in now (a browser window opens)…"
+  if [ -t 0 ]; then "$CLAUDE" auth login || echo "Sign-in didn't finish; run:  $CLAUDE auth login"
+  else echo "Run:  $CLAUDE auth login"; fi
+fi
+
+# After an upgrade the speech engine still runs the old server until it is restarted.
+if command -v brew >/dev/null && brew services list 2>/dev/null | grep -q '^meetingteam *started'; then
+  brew services restart meetingteam >/dev/null && echo "Speech engine restarted."
+fi
+
+echo "meetingteam started. Approve Microphone, Screen & System Audio Recording, Accessibility,"
+echo "Calendar and Notifications. Start the speech engine with:  brew services start meetingteam"
