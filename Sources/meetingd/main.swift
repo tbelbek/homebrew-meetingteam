@@ -87,7 +87,7 @@ if let i = args.firstIndex(of: "--rt-replay"), i + 1 < args.count {
     let key = Scribe.apiKey()
     let before = key.flatMap { Scribe.account(key: $0) }
     print("akış: \(source).wav \(audio.count / 16000) sn, dil \(lang ?? "auto"), hız \(speed)x, bakiye önce \(before.map { "\($0.used)/\($0.limit)" } ?? "?")")
-    let rt = Realtime(dir: out, lang: lang, terms: Glossary.keyterms(attendees: meta?.calendar?.attendees ?? []))
+    let rt = Realtime(dir: out, lang: lang, terms: Glossary.keyterms(attendees: meta?.calendar?.attendees ?? [], lang: lang))
     let t0 = Date()
     var lags: [Double] = []
     rt.onSegment = { seg in
@@ -235,6 +235,27 @@ if args.contains("--history") {
     h.show()
     h.model.query = UserDefaults.standard.string(forKey: "historyQuery") ?? ""
     if h.model.query.isEmpty == false { h.model.selected = h.model.filtered.first?.id }
+    NSApplication.shared.run()
+}
+/// Dev: `meetingteam --start-shot out.png -exportDir /tmp/x [-meetingLanguage tr]`: the start window drawn to a file (no permission needed).
+if let i = args.firstIndex(of: "--start-shot"), i + 1 < args.count {
+    NSApplication.shared.setActivationPolicy(.accessory)
+    let w = StartWindow()
+    w.model.status = "Running. Waiting for a meeting."
+    if let a = UserDefaults.standard.string(forKey: "shotAppearance") { NSApplication.shared.appearance = NSAppearance(named: a == "dark" ? .darkAqua : .aqua) }
+    if UserDefaults.standard.bool(forKey: "shotNotes"), UserDefaults.standard.string(forKey: "exportDir") != nil {     // everything that can appear, at once
+        w.model.iconHidden = true; w.model.gettingLanguage = "tr"; w.model.words = "Workday, a:b"; w.model.addWords()
+    }
+    w.show()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+        guard let v = w.window?.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { exit(1) }
+        w.window?.effectiveAppearance.performAsCurrentDrawingAppearance {
+            NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            NSColor.windowBackgroundColor.setFill(); v.bounds.fill(); NSGraphicsContext.restoreGraphicsState()
+        }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[i + 1])); exit(0)
+    }
     NSApplication.shared.run()
 }
 if let i = args.firstIndex(of: "--soak"), i + 1 < args.count, let n = Int(args[i + 1]) {

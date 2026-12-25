@@ -183,6 +183,7 @@ extension AppController {
     func setMeetingLanguage(_ l: String) -> Bool {
         guard recorder.isRecording else { Log.line("dil \(l): kayıt yok, yok sayıldı"); return false }
         recorder.setLanguage(l)
+        if let d = recorder.dir { setTerms(d, termsEvent) }   // the built-in words depend on the language
         overlay.model.language = l
         notifier.clearRecording()
         writeStatus()

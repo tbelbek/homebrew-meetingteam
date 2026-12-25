@@ -111,7 +111,7 @@ final class Recorder {
         for (ch, name) in channels {
             // mic is diarized too: people in the room with the user (the final pass names the main voice "You").
             let rt = Realtime(dir: d, lang: lang, diarize: true, gate: name == "room" ? 0.003 : name == "mic" ? 0.006 : 0.004, name: name,
-                              terms: Glossary.keyterms(attendees: meta?.calendar?.attendees ?? []))
+                              terms: Glossary.keyterms(attendees: meta?.calendar?.attendees ?? [], lang: language))
             rt.onHealth = { [weak self] h in if h { self?.rtHealthy.insert(name) } else { self?.rtHealthy.remove(name) } }
             rt.onSegment = { [weak self] s in self?.deliverRealtime(s, channel: name) }
             if name == "mic" || name == "room" { rt.suppress = { gate.isEcho($0, at: $1) } }
@@ -145,6 +145,7 @@ final class Recorder {
     /// The live transcriber of a recording, wired to this recorder's callbacks.
     private func makeLive(_ d: URL, lang: String?) -> LiveTranscriber {
         let lt = LiveTranscriber(dir: d, lang: lang)
+        lt.prompt = Glossary.prompt(attendees: [], pack: nil, lang: lang)   // from the first chunk; the attendees join once the event is known
         // Local Whisper keeps transcribing underneath (live.jsonl, the fallback); its lines show only
         // while ElevenLabs isn't connected for that channel.
         lt.onLine = { [weak self] l in

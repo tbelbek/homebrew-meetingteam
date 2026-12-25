@@ -21,7 +21,7 @@ enum FinalTranscript {
             Log.line("son geçiş atlandı \(dir.lastPathComponent): test klasörü yok (\(t.path))"); done?(nil); return
         }
         let exportDir = exportDir ?? testDir ?? MeetingExport.dir
-        let hint = Glossary.prompt(attendees: meta?.calendar?.attendees ?? [], pack: nil)
+        let hint = Glossary.prompt(attendees: meta?.calendar?.attendees ?? [], pack: nil, lang: Team.language(of: meta))
         // Same leak filters as the live path: a near-silent chunk can echo the hint ("the user, Acme, …").
         let cloud = transcribe == nil            // tests and custom STT never reach ElevenLabs
         let transcribe = transcribe ?? {
@@ -329,7 +329,7 @@ enum FinalTranscript {
         let dominant = lang ?? (EchoFilter.words(liveText).count >= 20 ? language(of: liveText) : nil)
             ?? (acme ? "en" : nil) ?? language(of: liveText) ?? "auto"   // nothing known: Whisper decides (one EN sentence came out as forced TR)
 
-        let hint = Glossary.prompt(attendees: meta.calendar?.attendees ?? [], pack: nil)
+        let hint = Glossary.prompt(attendees: meta.calendar?.attendees ?? [], pack: nil, lang: dominant)
 
         var lines: [LiveLine] = []
         for (src, turns) in cloud {

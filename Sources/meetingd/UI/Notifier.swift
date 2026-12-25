@@ -46,6 +46,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// The user may have changed it in System Settings since launch.
+    static func refreshAuthorized() {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        UNUserNotificationCenter.current().getNotificationSettings { s in
+            DispatchQueue.main.async { authorized = s.authorizationStatus == .authorized; answered = true }
+        }
+    }
+
     // Layout: title = the meeting, subtitle = time · app · state,
     // body = one short sentence. Buttons carry the action; no prose about them.
 

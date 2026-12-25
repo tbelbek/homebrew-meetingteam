@@ -51,7 +51,7 @@ enum Simulate {
         let lt = LiveTranscriber(dir: out, lang: Team.personal ? nil : m.language)
         lt.onHealth = { w in print("  UYARI: \(w ?? "ses tanıma geri geldi")") }
         lt.skipStale = false
-        lt.prompt = Glossary.prompt(attendees: m.calendar?.attendees ?? [], pack: nil)   // as live sets it at START
+        lt.prompt = Glossary.prompt(attendees: m.calendar?.attendees ?? [], pack: nil, lang: m.language)   // as live sets it at START
         let echo = EchoFilter()
         echo.hold = .infinity     // replay: mic lines wait for a later system line or the final flush (as live, minus the clock)
         var lines: [LiveLine] = []

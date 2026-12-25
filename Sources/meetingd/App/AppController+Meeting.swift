@@ -99,10 +99,19 @@ extension AppController {
                                    start: recorder.startDate ?? Date())
             if recorder.resumed { for l in liveLines { overlay.add(l); export?.line(l) } }
             startBrain(dir: d, app: "In person", title: title, event: ev)
+            setTerms(d, ev)
             showResumed()
             notifier.recording(title: title, app: "In person", suggest: recorder.languagePrior, language: recorder.language)
         }
         render()
+    }
+
+    /// The names and terms this meeting's speech recognition gets.
+    func setTerms(_ d: URL, _ ev: CalEvent?) {
+        termsEvent = ev
+        let pack = ev.flatMap(Prep.pack(for:))
+        recorder.setSTTPrompt(Glossary.prompt(attendees: ev?.attendees ?? [], pack: pack, lang: recorder.language))
+        Glossary.saveTerms(d, attendees: ev?.attendees ?? [], pack: pack, lang: recorder.language)   // the final Scribe pass (v3 keyterms)
     }
 
     /// "Toplantı başlıyor" ~1 min before a work meeting (Granola's calendar prompt, moved here).
@@ -258,9 +267,7 @@ extension AppController {
                 for l in liveLines { export?.line(l) }   // lines from the candidate window
                 startBrain(dir: d, app: app, title: title, event: ev)
                 showResumed()
-                let pack = ev.flatMap(Prep.pack(for:))
-                recorder.setSTTPrompt(Glossary.prompt(attendees: ev?.attendees ?? [], pack: pack))
-                Glossary.saveTerms(d, attendees: ev?.attendees ?? [], pack: pack)   // the final Scribe pass (v3 keyterms)
+                setTerms(d, ev)
             }
         case .end(let app, let d):
             endMeeting(app: app, duration: d)

@@ -612,8 +612,27 @@ enum SelfTest {
         precondition(sum == "**Kısaca:** x" && led?.contains("[") == true, "summary split")
 
         // Glossary prompt + leak filter
-        let gp = Glossary.prompt(attendees: ["ali.veli@acme.com", "Ayşe"], pack: "…\nTERİMLER: SSO, OAuth, Kafka\n", me: "Alex")
+        let gp = Glossary.prompt(attendees: ["ali.veli@acme.com", "Ayşe"], pack: "…\nTERİMLER: SSO, OAuth, Kafka\n", me: "Alex", lang: "tr")
         precondition(gp.hasPrefix("Alex, SSO, OAuth, Kafka, ali.veli, Ayşe") && gp.count < 700, gp)
+        precondition(["SAP CPI", "ABAP", "Fiori"].allSatisfy(gp.contains), "built-in terms in a Turkish hint: \(gp)")
+        precondition(Glossary.keyterms(attendees: [], me: "Alex", lang: "tr").contains("ABAP")
+                     && !Glossary.prompt(attendees: [], pack: nil, lang: "en").contains("HANA"), "Turkish only")
+        do {   // words added in the start window
+            let u = FileManager.default.temporaryDirectory.appendingPathComponent("glossary-\(getpid()).md")
+            defer { try? FileManager.default.removeItem(at: u) }
+            try? "# head\nTeams, deploy".write(to: u, atomically: true, encoding: .utf8)          // no newline at the end, like the seed
+            let a = Glossary.add("Workday, deploy,teams\n#x, a:b, ---, Şükrü Öz", to: u)!
+            precondition(a.added == ["Workday", "Şükrü Öz"] && a.known == ["deploy", "teams"] && a.rejected == ["#x", "a:b", "---"], "\(a)")
+            precondition((try? String(contentsOf: u, encoding: .utf8)) == "# head\nTeams, deploy\nWorkday, Şükrü Öz\n", "appended on its own line")
+            precondition(Glossary.add("workday", to: u)?.known == ["workday"], "read back from the file")
+            let bad = Data([0xFF, 0xFE, 0x41])
+            try? bad.write(to: u)
+            precondition(Glossary.add("Workday", to: u) == nil && (try? Data(contentsOf: u)) == bad, "an unreadable list is never overwritten")
+            try? FileManager.default.removeItem(at: u)
+            precondition(Glossary.add("Workday", to: u)?.added == ["Workday"] && (try? String(contentsOf: u, encoding: .utf8))?.hasPrefix("---") == true, "missing: the seed first")
+        }
+        precondition(StartWindow.engine("busy").1 && !StartWindow.engine(nil).1
+                     && StartWindow.engine("ready").2 == nil, "busy is not stopped")
         precondition(Glossary.stripLeadingLeak("Terimler, Great. And for the record") == "Great. And for the record")
         precondition(LiveTranscriber.wrongLanguage("This is the search sayfası that one", used: "en"))
         precondition(!LiveTranscriber.wrongLanguage("Our plan assumes eleven servers", used: "en"))
@@ -925,7 +944,7 @@ enum SelfTest {
         // ElevenLabs keyterms: within the API's limits, people from the invite, rooms with [] dropped.
         do {
             let k = Glossary.keyterms(attendees: ["Building-1-Atrium (6) [Phone call]", "Atrium (6)", "c_188@resource.calendar.google.com",
-                                                  "robin@acme.com", "alex@acme.com", "sam.lee@acme.com"], me: "Alex")
+                                                  "robin@acme.com", "alex@acme.com", "sam.lee@acme.com"], me: "Alex", lang: "en")
             precondition(!k.contains { $0.contains("Atrium") || $0.hasPrefix("C_") }, "rooms dropped: \(k)")
             precondition(k.first == "Alex" && k.contains("Robin") && k.contains("Sam Lee") && !k.contains { $0.contains("[") }
                          && k.filter { $0.lowercased() == "alex" }.count == 1, "keyterms: \(k)")

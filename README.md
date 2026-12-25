@@ -14,7 +14,9 @@ Needs an Apple Silicon Mac, macOS 15 or later, [Homebrew](https://brew.sh) and t
     meetingteam-setup                       # signed app in ~/Applications, starts it
     brew services start meetingteam         # local speech engine (first start downloads ~0.5 GB)
 
-Then approve Microphone, Screen & System Audio, Accessibility, Calendar and Notifications.
+A window opens with what is still missing: permissions (Microphone, Screen & System Audio, Accessibility, Calendar,
+Notifications), the speech engine and the meeting language. Afterwards the app lives in the menu bar; if you can't see
+its icon (a full menu bar hides it), open the app again and the window comes back.
 
 `meetingteam-setup` also installs Claude Code if it is missing, signs you in, and marks your home folder as
 trusted in Claude Code (`~/.claude.json`), so background sessions don't stop on the trust question.
@@ -26,6 +28,13 @@ Menu › Meeting language: English (default) or Türkçe. Recordings and transcr
 only, and the summary is written in it. Every meeting keeps the language it was recorded in; changing it
 during a meeting changes that meeting too. The first time you pick Türkçe its speech model is downloaded
 (~1.6 GB); until it is ready, meetings stay in the old language. The app itself, live cards and ledger items are in English.
+
+## Names and technical terms
+Add words the transcript gets wrong in the app's window ("Words it should know"). They help recognition, they don't
+guarantee it. Common SAP terms are built in for Turkish meetings.
+
+## Screenshots
+The live panel asks macOS to stay out of screenshots and screen shares. Turn that off in the app's window.
 
 ## What leaves your Mac
 - Audio: nothing, unless you turn on ElevenLabs (below).
@@ -44,4 +53,4 @@ Both steps are needed; audio is then sent to ElevenLabs:
 `scripts/install.sh` installs from a checkout; `swift build && .build/debug/meetingteam --selftest` runs the checks.
 Hotkeys: ⌃⌥⌘ + M (ask), B (bookmark), P (pause), H (past meetings), Y (in-person meeting).
 
-Release: bump `tag:` and `version` in `Formula/meetingteam.rb`, commit, `git tag vX.Y.Z`, push branch and tag.
+Release: bump `tag:` and `version` in `Formula/meetingteam.rb` and the version in `Resources/Info.plist`, commit, `git tag vX.Y.Z`, push branch and tag.

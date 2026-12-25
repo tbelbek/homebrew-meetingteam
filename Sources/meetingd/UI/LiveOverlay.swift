@@ -8,9 +8,13 @@ import SwiftUI
 /// macOS 27 with ScreenCaptureKit-based sharing; test from a second device.
 /// Note: CLT has no SwiftUI macro plugin → no @State anywhere; state lives in the model.
 final class LiveOverlay {
-    /// Tests only (`defaults write com.eliq.meetingteam overlayCapturable -bool true`): let screenshots
-    /// see the panel and bubbles. Normally hidden from shares and captures.
-    static let capturable = UserDefaults.standard.bool(forKey: "overlayCapturable")
+    /// Start window's toggle: screenshots and shares may show the panel and bubbles. Off = macOS is asked to hide them.
+    static var capturable: Bool { UserDefaults.standard.bool(forKey: "overlayCapturable") }
+    func setCapturable(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: "overlayCapturable")
+        Toast.capturable = on
+        for p in [panel] + bubbles.map(\.panel) { p.sharingType = on ? .readOnly : .none }
+    }
     enum Size: String, CaseIterable {
         case small, medium, large
         var frame: NSSize {

@@ -59,7 +59,7 @@ enum Scribe {
             }
         }
         let t = Date()
-        let terms = Glossary.savedTerms(dir) ?? Glossary.keyterms(attendees: meta.calendar?.attendees ?? [])
+        let terms = Glossary.savedTerms(dir) ?? Glossary.keyterms(attendees: meta.calendar?.attendees ?? [], lang: Team.language(of: meta))
         guard let (data, cost) = post(cut.url, key: key, lang: lang, diarize: source != "mic", terms: terms) else { return nil }
         guard let raw = try? JSONDecoder().decode(Response.self, from: data), !raw.words.isEmpty else {
             Log.line("scribe: yanıt okunamadı, Whisper kullanılıyor: \(dir.lastPathComponent)"); return nil

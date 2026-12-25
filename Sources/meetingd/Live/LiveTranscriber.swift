@@ -411,9 +411,12 @@ final class LiveTranscriber {
         let req = URLRequest(url: URL(string: "model?lang=\(lang)", relativeTo: endpoint)!, timeoutInterval: 5)
         let sem = DispatchSemaphore(value: 0)
         var out: String?
-        URLSession.shared.dataTask(with: req) { data, resp, _ in
+        URLSession.shared.dataTask(with: req) { data, resp, err in
             defer { sem.signal() }
-            guard let code = (resp as? HTTPURLResponse)?.statusCode else { return }
+            guard let code = (resp as? HTTPURLResponse)?.statusCode else {
+                if (err as? URLError)?.code == .timedOut { out = "busy" }     // it serves one request at a time; nil = nobody there
+                return
+            }
             out = code == 200 ? data.map { String(decoding: $0, as: UTF8.self) } : "outdated"
         }.resume()
         sem.wait()

@@ -1,8 +1,8 @@
 class Meetingteam < Formula
   desc "Meeting recorder: detects calls, records, local Whisper transcript, summary"
   homepage "https://github.com/tbelbek/homebrew-meetingteam"
-  url "https://github.com/tbelbek/homebrew-meetingteam.git", using: :git, tag: "v0.2.0"
-  version "0.2.0"
+  url "https://github.com/tbelbek/homebrew-meetingteam.git", using: :git, tag: "v0.2.1"
+  version "0.2.1"
 
   depends_on :macos
   depends_on "uv"

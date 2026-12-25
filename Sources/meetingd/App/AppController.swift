@@ -71,6 +71,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     lazy var nowLine = NSMenuItem(title: "", action: #selector(recordNow), keyEquivalent: "")
     var nowEvent: CalEvent?
     var nextEvent: CalEvent?
+    var termsEvent: CalEvent?            // the event whose names the running recording's word hint has
     var activity: NSObjectProtocol?
     var recordingActivity: NSObjectProtocol?   // no idle sleep while recording (a listen-only call has no input)
     // moved from the extensions (they cannot hold stored properties)
@@ -84,6 +85,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     var expandAfterShare = false
     var lastCommand: Control.Result?
     let history = HistoryWindow()
+    let start = StartWindow()
     var lastObservation = Observation()
     var micZeroWarned: URL?             // recording already told "mic gives only zeros"
     var mutedSpeech = MutedSpeech()
@@ -126,6 +128,9 @@ final class AppController: NSObject, NSApplicationDelegate {
             backgroundItem.target = self; backgroundItem.state = Team.backgroundOn ? .on : .off
             menu.addItem(backgroundItem)
         }
+        let startItem = NSMenuItem(title: "Open window…", action: #selector(showStart), keyEquivalent: "")
+        startItem.target = self
+        menu.addItem(startItem)
         for (title, sel) in [("Bookmark (⌃⌥⌘ + B)", #selector(bookmarkMenu)), ("Pause / resume (⌃⌥⌘ + P)", #selector(pauseMenu))] {
             let it = NSMenuItem(title: title, action: sel, keyEquivalent: ""); it.target = self; menu.addItem(it)
         }
@@ -174,7 +179,11 @@ final class AppController: NSObject, NSApplicationDelegate {
         if let o = UserDefaults.standard.string(forKey: "exportDir"), !o.isEmpty {
             Log.line("⚠︎ exportDir test ayarı açık: kayıtlar kasaya değil \(o) klasörüne gidiyor (defaults delete com.eliq.meetingteam exportDir)")
         }
-        requestPermissions()
+        // Team: the start window asks for them one by one.
+        if Team.personal { requestPermissions() } else { observer.calendar.logCalendars() }
+        setUpStart()
+        let byLogin = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+        if !Team.personal, !(Resume.load().map { Resume.fresh($0) } ?? false), !byLogin || !Permission.mic.granted { start.show() }
         // .common: keep ticking while the menu is open; activity: no App Nap throttling.
         // Idle sleep stays allowed (an open laptop on battery drained); render() blocks it while recording.
         activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep],
@@ -334,6 +343,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     /// A new recording starts from a clean slate: no lines of the previous meeting may leak
     /// into this one's export or brain.
     func resetLive() {
+        termsEvent = nil
         liveLines = []
         resumedCards = []
         echo = EchoFilter()
@@ -519,13 +529,13 @@ extension AppController: NSMenuDelegate {
 
     /// "Sıradaki: 14:00 · Sprint review (Teams) · 12 dk sonra" — day word when not today.
     static func nextTitle(_ e: CalEvent, now: Date = Date()) -> String {
-        let cal = Calendar.current, f = DateFormatter()
-        f.locale = Locale(identifier: "tr_TR")
+        let cal = Calendar.current, f = DateFormatter(), tr = Team.personal
+        f.locale = Locale(identifier: tr ? "tr_TR" : "en_GB")
         f.dateFormat = cal.isDate(e.start, inSameDayAs: now) ? "HH:mm"
-            : cal.isDate(e.start, inSameDayAs: now.addingTimeInterval(86400)) ? "'yarın' HH:mm" : "EEEE HH:mm"
+            : cal.isDate(e.start, inSameDayAs: now.addingTimeInterval(86400)) ? (tr ? "'yarın' HH:mm" : "'tomorrow' HH:mm") : "EEEE HH:mm"
         let mins = Int(e.start.timeIntervalSince(now) / 60)
-        return "Sıradaki: \(f.string(from: e.start)) · \(e.title)" + (e.appHint.map { " (\($0))" } ?? "")
-            + (mins < 60 ? " · \(max(mins, 1)) dk sonra" : "")
+        return (tr ? "Sıradaki" : "Next") + ": \(f.string(from: e.start)) · \(e.title)" + (e.appHint.map { " (\($0))" } ?? "")
+            + (mins < 60 ? (tr ? " · \(max(mins, 1)) dk sonra" : " · in \(max(mins, 1)) min") : "")
     }
 }
 
@@ -568,8 +578,52 @@ extension AppController {
 }
 
 extension AppController {
+    /// Opened again while running (Finder, Spotlight, `open`): the only sign of life when the icon is hidden.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool { start.show(); return false }
+    @objc func showStart() { start.show() }
+
+    /// No window for the icon, or it sits behind the notch: the user can't see it.
+    var iconHidden: Bool {
+        guard let w = statusItem.button?.window, let s = w.screen ?? NSScreen.main else { return true }
+        return !w.occlusionState.contains(.visible) || (s.auxiliaryTopRightArea.map { w.frame.minX < $0.minX } ?? false)
+    }
+
+    func setUpStart() {
+        // An accessory app has no menu bar of its own, but ⌘C/⌘V/⌘A/⌘W in its windows go through this menu.
+        let main = NSMenu(), edit = NSMenu(title: "Edit"), win = NSMenu(title: "Window")
+        for (t, s, k) in [("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"),
+                          ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")] {
+            edit.addItem(withTitle: t, action: s, keyEquivalent: k)
+        }
+        win.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let app = NSMenu(title: "meetingteam")
+        app.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        for m in [app, edit, win] { let i = NSMenuItem(); i.submenu = m; main.addItem(i) }
+        NSApp.mainMenu = main
+
+        let m = start.model
+        m.onInPerson = { [weak self] in self?.toggleInPerson(); self?.refreshStart() }
+        m.onHistory = { [weak self] in self?.showHistory() }
+        m.onLanguage = { [weak self] l in self?.pickLanguage(code: l); self?.refreshStart() }
+        m.onAllow = { [weak self] p in guard let self else { return }; p.ask(calendar: self.observer.calendar) }
+        m.onCapturable = { [weak self] on in self?.overlay.setCapturable(on); self?.start.model.capturable = on }
+        start.onRefresh = { [weak self] in self?.refreshStart() }
+    }
+    func refreshStart() {
+        let m = start.model
+        let status = stateLine.title == "Idle" ? "Running. Waiting for a meeting." : stateLine.title
+        if m.status != status { m.status = status }
+        if m.recording != recorder.isRecording { m.recording = recorder.isRecording }
+        if m.inPerson != (inPerson != nil) { m.inPerson = inPerson != nil }
+        if m.language != Team.language { m.language = Team.language }
+        if m.iconHidden != iconHidden { m.iconHidden = iconHidden }
+        if m.gettingLanguage != wantedLanguage { m.gettingLanguage = wantedLanguage }
+    }
+
     @objc func pickLanguage(_ sender: NSMenuItem) {
-        guard let l = sender.representedObject as? String else { return }
+        if let l = sender.representedObject as? String { pickLanguage(code: l) }
+    }
+    func pickLanguage(code l: String) {
         wantedLanguage = nil
         if l == "tr", Team.language != "tr" { wantedLanguage = l; awaitModel(l) } else { useLanguage(l, now: true) }
         showLanguage()
@@ -595,7 +649,8 @@ extension AppController {
                 case "downloading":
                     if !told { self.notifier.language("Downloading the \(name) speech model", "About 1.6 GB, once. Meetings stay in \(Team.languageName(Team.language)) until it's ready.") }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.awaitModel(l, told: true) }
-                case nil where misses < 10:       // busy with a long chunk, or just starting
+                case "busy": DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.awaitModel(l, told: told, misses: misses) }
+                case nil where misses < 10:       // just starting
                     DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.awaitModel(l, told: told, misses: misses + 1) }
                 case nil: give(up: "The speech engine isn't running: brew services start meetingteam.")
                 case "outdated": give(up: "The speech engine is an older version: brew services restart meetingteam.")
