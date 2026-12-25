@@ -111,6 +111,7 @@ final class StartWindow: NSObject, NSWindowDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        window?.orderFrontRegardless()      // macOS may refuse the activation; still show above other apps
     }
     func windowWillClose(_ n: Notification) { timer?.invalidate(); timer = nil }
 

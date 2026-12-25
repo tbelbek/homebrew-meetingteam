@@ -13,12 +13,22 @@ cp "$LIBEXEC/meetingteam" "$STAGE/Contents/MacOS/meetingteam"
 cp "$LIBEXEC/Info.plist" "$STAGE/Contents/Info.plist"
 cp "$LIBEXEC/AppIcon.icns" "$LIBEXEC/AppIcon.png" "$STAGE/Contents/Resources/"
 
-if ! security find-identity -p codesigning | grep -qF "\"$NAME\""; then
+# Output captured first: `grep -q` under pipefail can SIGPIPE the writer and read as "not found".
+IDS="$(security find-identity -p codesigning)"
+if ! grep -qF "\"$NAME\"" <<<"$IDS"; then
   echo "Creating a local code-signing identity (once; macOS may ask for your login password)…"
   "$LIBEXEC/make-signing-identity.sh" "$NAME"
 fi
-codesign --force --sign "$NAME" "$STAGE"
-codesign --verify "$STAGE"
+sign() { codesign --force --sign "$NAME" "$STAGE" && codesign --verify "$STAGE"; }
+if ! sign; then
+  echo "macOS didn't let codesign use the signing key. Let's fix that:"
+  if ! "$LIBEXEC/make-signing-identity.sh" "$NAME" || ! sign; then
+    echo "Signing failed, so nothing was changed: the installed app is still the old one (if there was one)."
+    echo "Run meetingteam-setup again in Terminal on this Mac's own screen (not over SSH)."
+    echo "If macOS asks whether codesign may use the key, click Always Allow."
+    exit 1
+  fi
+fi
 
 pkill -x meetingteam 2>/dev/null || true
 for i in $(seq 1 30); do pgrep -x meetingteam >/dev/null || break; sleep 0.5; done
@@ -26,6 +36,7 @@ mkdir -p "$HOME/Applications" "$APP"
 rsync -a --delete "$STAGE/" "$APP/"      # in place: the same path keeps its permissions
 rm -rf "$(dirname "$STAGE")"
 open "$APP"
+echo "meetingteam started. To bring its window back at any time:  open ~/Applications/meetingteam.app"
 
 # Claude (summaries, cards, Build page, Research) runs through the Claude Code CLI. Not installed (e.g. only the
 # Claude desktop app): install it with Anthropic's own installer (~/.local/bin/claude, keeps itself updated).
@@ -62,16 +73,18 @@ if p.get("hasTrustDialogAccepted") is not True:
     print("Claude Code: your home folder is now trusted.")
 PY
 fi
-if [ -n "$CLAUDE" ] && ! "$CLAUDE" auth status 2>/dev/null | grep -q '"loggedIn": *true'; then
+if [ -n "$CLAUDE" ] && ! grep -q '"loggedIn": *true' <<<"$("$CLAUDE" auth status 2>/dev/null)"; then
   echo "Claude Code is not signed in. Signing in now (a browser window opens)…"
   if [ -t 0 ]; then "$CLAUDE" auth login || echo "Sign-in didn't finish; run:  $CLAUDE auth login"
   else echo "Run:  $CLAUDE auth login"; fi
 fi
 
+open "$APP"      # again: the sign-in page may have covered the window, and the app has no Dock icon
+
 # After an upgrade the speech engine still runs the old server until it is restarted.
-if command -v brew >/dev/null && brew services list 2>/dev/null | grep -q '^meetingteam *started'; then
+if command -v brew >/dev/null && grep -q '^meetingteam *started' <<<"$(brew services list 2>/dev/null)"; then
   brew services restart meetingteam >/dev/null && echo "Speech engine restarted."
 fi
 
-echo "meetingteam started. Approve Microphone, Screen & System Audio Recording, Accessibility,"
+echo "Approve Microphone, Screen & System Audio Recording, Accessibility,"
 echo "Calendar and Notifications. Start the speech engine with:  brew services start meetingteam"
