@@ -257,7 +257,7 @@ extension AppController {
         case "delete":   // "<meeting id>" (tablet via the hub): idempotent
             if let id = c.arg, Deletion.valid(id) {
                 if recorder.dir?.lastPathComponent == id || tabletLiveID == id { ok = false; msg = "sürmekte olan toplantı silinemez" }
-                else { FinalTranscript.queue.async { Deletion.delete(id) }; msg = "silindi (30 gün çöp klasöründe)" }
+                else { Deletion.request(id); msg = "silindi (30 gün çöp klasöründe)" }
             } else { ok = false; msg = "geçersiz toplantı kimliği" }
         case "recards":   // "<meeting id>": cards again from the current transcript (replaces the meeting's cards)
             if let d = Control.meetingDir(c.arg), FileManager.default.fileExists(atPath: d.appendingPathComponent("transcript.md").path) {

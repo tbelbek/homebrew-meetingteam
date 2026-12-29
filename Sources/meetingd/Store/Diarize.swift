@@ -19,9 +19,13 @@ enum Diarize {
         let fm = FileManager.default
         if let b = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("meetingd-diarize"),
            fm.isExecutableFile(atPath: b.path) { return b }
+        #if DEBUG      // never in a shipped build: it would carry (and run from) the build machine's path
         let dev = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("diarize/.build/release/meetingd-diarize")
         return fm.isExecutableFile(atPath: dev.path) ? dev : nil
+        #else
+        return nil
+        #endif
     }
 
     /// Blocking, background QoS, ≤ 15 min. nil on any failure (logged): the transcript then has no speakers.
@@ -57,7 +61,11 @@ enum Diarize {
         var data = Data()
         let done = DispatchSemaphore(value: 0)
         DispatchQueue.global().async { data = out.fileHandleForReading.readDataToEndOfFile(); done.signal() }
-        if done.wait(timeout: .now() + timeout) == .timedOut { p.terminate(); Log.line("konuşmacı ayırma: süre doldu"); return nil }
+        switch FinalTranscript.wait(done, timeout: timeout) {
+        case .done: break
+        case .deleted: p.terminate(); return nil
+        case .timedOut: p.terminate(); Log.line("konuşmacı ayırma: süre doldu"); return nil
+        }
         p.waitUntilExit()
         guard p.terminationStatus == 0 else {
             let msg = String(decoding: err.fileHandleForReading.availableData, as: UTF8.self).prefix(200)

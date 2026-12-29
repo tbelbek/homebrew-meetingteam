@@ -1,0 +1,28 @@
+# The released app must start on the oldest macOS it supports, not only on the Mac that built it.
+name: smoke
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag: { description: "release tag, e.g. v0.2.3", required: true }
+permissions:
+  contents: read
+jobs:
+  selftest:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - run: |
+          sw_vers
+          curl -fsSLo app.zip "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/meetingteam-${TAG#v}.zip"
+          ditto -x -k app.zip .
+          codesign --verify --strict meetingteam.app
+          meetingteam.app/Contents/MacOS/meetingteam --selftest | tail -5 | tee out.txt
+          grep -qx "selftest OK" out.txt

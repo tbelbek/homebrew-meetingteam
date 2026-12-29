@@ -264,6 +264,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         MeetingStore.markStale()
         Glossary.ensureSeed()
         Deletion.purge()
+        Deletion.resume()
         catchUpTranscripts()
         importPending()
         resumeAtLaunch()

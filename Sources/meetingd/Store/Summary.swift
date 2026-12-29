@@ -78,8 +78,10 @@ enum Summary {
         let reader = DispatchQueue(label: "meetingd.summary.read")
         let done = DispatchSemaphore(value: 0)
         reader.async { data = out.fileHandleForReading.readDataToEndOfFile(); done.signal() }
-        if done.wait(timeout: .now() + 360) == .timedOut {
-            p.terminate(); Log.line("özet: 6 dk'da bitmedi, atlandı"); return nil
+        switch FinalTranscript.wait(done, timeout: 360) {
+        case .done: break
+        case .deleted: p.terminate(); return nil
+        case .timedOut: p.terminate(); Log.line("özet: 6 dk'da bitmedi, atlandı"); return nil
         }
         p.waitUntilExit()
         let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)

@@ -8,7 +8,28 @@ import Foundation
 ///   and the tablet JSON (vault/meetings/<id>.json: lines replaced, cards kept).
 /// Runs off the main thread; the live text stays as a fallback if STT is down.
 enum FinalTranscript {
-    static let queue = DispatchQueue(label: "meetingd.final", qos: .utility)
+    static let queue: DispatchQueue = {
+        let q = DispatchQueue(label: "meetingd.final", qos: .utility); q.setSpecific(key: onQueue, value: true); return q
+    }()
+    private static let onQueue = DispatchSpecificKey<Bool>()
+    private static var current: URL?            // the running pass's dir; touched on `queue` only
+
+    /// Asked twice a second while a Claude call runs (minutes). On this queue the waiting deletions run now;
+    /// true = the pass's own meeting is gone, its call can stop. Every caller re-reads its export after the call.
+    static func interrupted() -> Bool {
+        guard DispatchQueue.getSpecific(key: onQueue) == true else { return false }
+        return current.map(deleted) ?? { Deletion.drain(); return false }()
+    }
+    enum Waited { case done, timedOut, deleted }
+    /// Every long wait a pass can make (Claude, Whisper, speakers, upload) goes through here.
+    static func wait(_ s: DispatchSemaphore, timeout: TimeInterval = .infinity) -> Waited {
+        let until = Date().addingTimeInterval(min(timeout, 86_400))
+        while s.wait(timeout: .now() + 0.5) == .timedOut {
+            if interrupted() { return .deleted }
+            if Date() > until { return .timedOut }
+        }
+        return .done
+    }
 
     static func run(dir: URL, exportDir: URL? = nil, transcribe: ((URL, String) -> String?)? = nil,
                     done: ((URL?) -> Void)? = nil) {
@@ -29,6 +50,8 @@ enum FinalTranscript {
                 .flatMap { Glossary.isLeak($0, prompt: hint) ? nil : $0 }
         }
         queue.async {
+            Deletion.drain()
+            current = dir; defer { current = nil }
             // Queued twice (catch-up timer while the end-of-meeting pass ran): the second finds it done.
             let fm = FileManager.default
             if done == nil, fm.fileExists(atPath: dir.appendingPathComponent("transcript.md").path),
@@ -43,6 +66,7 @@ enum FinalTranscript {
                 if !cardsPending { PostMeeting.tidyCards(url) }
                 Titles.nameFromSummary(dir.lastPathComponent, in: exportDir)
                 if !cardsPending { PostMeeting.markDone(url, dir: dir) }
+                if deleted(dir) { DispatchQueue.main.async { done?(nil) }; return }
                 // Its new Defter entries against the earlier ones (narrow; the weekly review is the full one).
                 let id = dir.lastPathComponent
                 if Team.personal { LedgerReview.queue.async { LedgerReview.runMeeting(id, in: exportDir); Topics.runMeetingAsync(id, in: exportDir) { Translations.sweepAsync() } } }   // then the tree
@@ -102,6 +126,12 @@ enum FinalTranscript {
         return n
     }
 
+    /// A safe point of the pass: waiting deletions run now. true = this meeting was one of them, stop.
+    private static func deleted(_ dir: URL) -> Bool {
+        Deletion.drain()
+        return !FileManager.default.fileExists(atPath: dir.appendingPathComponent("meeting.json").path)
+    }
+
     static func build(dir: URL, exportDir: URL, transcribe: (URL, String) -> String?,
                       summarize: ((String) -> String?)? = nil, lang: String? = nil, scribe: Bool = false) -> URL? {
         let fm = FileManager.default
@@ -129,6 +159,7 @@ enum FinalTranscript {
             if !pc.isEmpty { partCards += "\n\n## From the \(tag) part (\(MeetingRef.ref(pid) ?? pid))\n\n" + pc.replacingOccurrences(of: "# Live minutes", with: "") }
             Log.line("son geçiş: \(pid) bu toplantıya katıldı (\(off / 1000) sn)")
         }
+        if deleted(dir) { return nil }
         lines = EchoFilter.dedupe(lines.sorted { $0.t0_ms < $1.t0_ms })
         let paras = joinTurns(lines)
         let other = meta.app == "In person" ? nil : Speaker.otherName(meta.calendar?.attendees ?? [])   // 1:1 → a name
@@ -191,6 +222,7 @@ enum FinalTranscript {
             }
             let pending = dir.appendingPathComponent("summary-pending")
             let rawSummary = summarize(String(input.prefix(180_000)))
+            if deleted(dir) { return nil }
             if rawSummary == nil { fm.createFile(atPath: pending.path, contents: nil) }   // catch-up retries it
             else { try? fm.removeItem(at: pending) }
             if let raw = rawSummary {
@@ -207,8 +239,9 @@ enum FinalTranscript {
                     // Only ids it was shown. A decision is never closed: what happened to it becomes a note,
                     // its history; archiving is by hand. Dated at the meeting's start, so a re-run writes the same note again (idempotent).
                     var closed: [String] = []
+                    let still = Set(Ledger.loadAll(in: exportDir).map(\.id))   // a meeting deleted during the call took its entries along
                     for l in Ledger.later(ledger) {
-                        guard let e = open.first(where: { $0.id == l.id }) else { continue }
+                        guard let e = open.first(where: { $0.id == l.id }), still.contains(e.id) else { continue }
                         if e.kind == "karar" || l.kind == "değişti" {
                             let how = l.how.isEmpty ? (l.kind == "kapandı" ? (Team.personal ? "kapandı olarak geçti" : "mentioned as closed") : (Team.personal ? "değişti" : "changed")) : l.how
                             LedgerNotes.add(e, text: String("\(MeetingRef.ref(meta.id) ?? meta.id) · \(how)".prefix(300)), ek: meta.id, in: exportDir, now: start)
@@ -307,12 +340,14 @@ enum FinalTranscript {
         // One mic (tablet, in person): ElevenLabs Scribe's words and speakers when allowed (Scribe.swift);
         // fetched before diarization() so its turns, not FluidAudio's, become the cached speakers.
         // Calls: the user's channel and the others' channel, each on its own (a failed one stays on Whisper).
+        if deleted(dir) { return nil }           // before the paid upload
         var cloud: [String: [Scribe.Turn]] = [:]
         for src in meta.app == "In person" ? ["room", "system"] : ["mic", "system"] {
             cloud[src] = Scribe.result(dir: dir, meta: meta, source: src, lang: roomLang, upload: scribe)
         }
         // Who spoke when (Diarize): the room's one mic, or a call's other side — never a 1:1 call.
         let diar = diarization(dir: dir, meta: meta, scribe: cloud["room"] ?? cloud["system"])
+        if deleted(dir) { return nil }
         // With voices, a Mac room recording is re-cut into ≤ 24 s pieces first (as tablet imports are):
         // the live 8 s chunks split sentences between two speakers.
         if cloud["room"] == nil, diar?.source == "room", meta.source != "tablet", !fm.fileExists(atPath: dir.appendingPathComponent("chunks.jsonl.bak").path) {
@@ -345,6 +380,7 @@ enum FinalTranscript {
             // Room: never the detected language by default (it translated Turkish), Whisper decides.
             let lang = c.channel == "room" ? (roomLang ?? liveText.flatMap(language(of:)) ?? "auto")
                 : (lang ?? liveText.flatMap(language(of:)) ?? dominant)
+            if deleted(dir) { return nil }
             attempted += 1
             // A chunk holding several voices is cut at their turns; each piece is transcribed in the
             // chunk's language. If any piece fails, the whole chunk goes as before, without a speaker.

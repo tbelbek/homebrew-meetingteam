@@ -312,6 +312,7 @@ extension AppController {
         if let dir {
             lastMeetingDir = dir
             FinalTranscript.run(dir: dir, exportDir: exportFolder) { [weak self] out in
+                guard FileManager.default.fileExists(atPath: dir.path) else { self?.importPending(); return }   // deleted during its pass
                 let page = out != nil && PageBuilder.worthOffering(dir: dir)
                 if page { Log.line("sayfa önerildi: \(dir.lastPathComponent)") }
                 let slides = Self.slideCount(dir)

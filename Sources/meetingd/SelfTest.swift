@@ -287,6 +287,7 @@ enum SelfTest {
             let ld = FileManager.default.temporaryDirectory.appendingPathComponent("meetingd-lang-\(getpid())")
             defer { try? FileManager.default.removeItem(at: ld) }
             try! FileManager.default.createDirectory(at: ld.appendingPathComponent("chunks"), withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: ld.appendingPathComponent("meeting.json").path, contents: Data("{}".utf8))   // without it the pass takes the meeting for deleted
             try! WavWriter.write([Float](repeating: 0.1, count: 16000), to: ld.appendingPathComponent("chunks/room-0.wav"))
             try! #"{"channel":"room","t0_ms":0,"t1_ms":1000,"file":"chunks/room-0.wav"}"#.write(to: ld.appendingPathComponent("chunks.jsonl"), atomically: true, encoding: .utf8)
             try! #"{"channel":"room","t0_ms":0,"t1_ms":1000,"text":"we will ship this on Friday and that is the plan"}"#.write(to: ld.appendingPathComponent("live.jsonl"), atomically: true, encoding: .utf8)
@@ -1079,6 +1080,62 @@ enum SelfTest {
             let binned = (fm.enumerator(atPath: b.path)?.allObjects as? [String]) ?? []
             precondition(binned.contains { $0.hasSuffix("vault/m1.json") } && binned.contains { $0.hasSuffix("ledger.jsonl") }
                          && binned.contains { $0.hasSuffix("recording/room.wav") }, "everything waits in the bin \(binned)")
+        }
+        do {   // delete during a long final pass (it froze the app): another meeting goes between two chunks, its own stops the pass
+            let r = tmp.appendingPathComponent("delrun-root"), e = tmp.appendingPathComponent("delrun-exp"), b = tmp.appendingPathComponent("delrun-bin"), fm = FileManager.default
+            for id in ["run", "other", "sum", "old"] {
+                let d = r.appendingPathComponent(id)
+                try! fm.createDirectory(at: d.appendingPathComponent("chunks"), withIntermediateDirectories: true)
+                try! fm.createDirectory(at: e, withIntermediateDirectories: true)
+                MeetingStore.write(MeetingMeta(id: id, started_at: 1_800_300_000_000, ended_at: nil, app: "Safari", window_title: "Deneme", status: "done"), to: d)
+                var log = ""
+                for i in 0..<4 {
+                    fm.createFile(atPath: d.appendingPathComponent("chunks/\(i).wav").path, contents: Data(count: 10))
+                    log += "{\"channel\":\"system\",\"t0_ms\":\(i * 1000),\"t1_ms\":\(i * 1000 + 900),\"file\":\"chunks/\(i).wav\"}\n"
+                }
+                try! log.write(to: d.appendingPathComponent("chunks.jsonl"), atomically: true, encoding: .utf8)
+                try! "{\"id\":\"\(id)\"}".write(to: e.appendingPathComponent("\(id).json"), atomically: true, encoding: .utf8)
+            }
+            func gone(_ id: String) -> Bool { !fm.fileExists(atPath: r.appendingPathComponent(id).path) && !fm.fileExists(atPath: e.appendingPathComponent("\(id).json").path) }
+            // The queue is held, as by a running pass: `request` must return at once and the pass itself must do the work.
+            let hold = DispatchSemaphore(value: 0)
+            FinalTranscript.queue.async { hold.wait() }
+            var heard = 0, otherGone = false
+            let out = FinalTranscript.build(dir: r.appendingPathComponent("run"), exportDir: e, transcribe: { _, _ in
+                heard += 1
+                if heard == 1 { Deletion.request("other", vault: true, root: r, exportDir: e, bin: b); precondition(Deletion.isPending("other"), "waits for a safe point") }
+                if heard == 2 { otherGone = gone("other"); Deletion.request("run", vault: true, root: r, exportDir: e, bin: b) }
+                return "metin"
+            })
+            precondition(out == nil && heard == 2 && otherGone && gone("run") && !Deletion.isPending("run"), "delete mid-pass \(heard) \(otherGone)")
+            precondition(!fm.fileExists(atPath: e.appendingPathComponent("run.md").path), "a deleted meeting is not written back")
+            // Another meeting deleted during the summary call: its open entry must not come back as a note.
+            func row(_ id: String) -> Ledger.Entry { Ledger.Entry(id: "\(id)#1", meeting_id: id, at: "2026-12-01T10:00:00Z", kind: "karar", text: "\(id) karar", owner: nil, due: nil, asked_by: nil,
+                                                                  org: "unknown", title: "Deneme", attendees: [], status: "open") }
+            Ledger.replace(meetingID: "old", with: [row("old")], at: e.appendingPathComponent(Ledger.fileName))
+            var offered = false
+            let kept = FinalTranscript.build(dir: r.appendingPathComponent("sum"), exportDir: e, transcribe: { _, _ in "metin" }, summarize: { input in
+                offered = input.contains("old#1"); Deletion.request("old", vault: true, root: r, exportDir: e, bin: b); Deletion.drain()
+                return "özet\n---DEFTER---\n[{\"tür\":\"değişti\",\"id\":\"old#1\",\"metin\":\"iptal\"}]" })
+            precondition(offered && kept != nil && gone("old") && LedgerNotes.load(in: e).isEmpty, "a deleted entry gets no note \(offered)")
+            let out2 = FinalTranscript.build(dir: r.appendingPathComponent("sum"), exportDir: e, transcribe: { _, _ in "metin" }, summarize: { _ in
+                Deletion.request("sum", vault: true, root: r, exportDir: e, bin: b); return "özet" })
+            precondition(out2 == nil && gone("sum") && !fm.fileExists(atPath: e.appendingPathComponent("sum.md").path), "delete during the summary")
+            hold.signal(); FinalTranscript.queue.sync {}
+            // Notes made from a meeting go with it; a hand-written one on another meeting's entry stays.
+            let x = tmp.appendingPathComponent("delrows"), at = "2026-12-01T10:00:00Z"
+            func entry(_ m: String) -> Ledger.Entry { Ledger.Entry(id: m + "#1", meeting_id: m, at: at, kind: "karar", text: m, owner: nil, due: nil, asked_by: nil, org: "unknown", title: "D", attendees: [], status: "open") }
+            try! fm.createDirectory(at: x, withIntermediateDirectories: true)
+            LedgerNotes.add(entry("gone"), text: "n1", in: x); LedgerNotes.add(entry("stay"), text: "gone · changed", ek: "gone", in: x); LedgerNotes.add(entry("stay"), text: "by hand", ek: "gone", in: x)
+            precondition(Deletion.delete("gone", vault: true, root: r, exportDir: x, bin: b) == nil, "rows delete")
+            precondition(LedgerNotes.load(in: x).map(\.text) == ["by hand"], "notes \(LedgerNotes.load(in: x).map(\.text))")
+            // A Claude call on the pass's queue lets a deletion through; any other thread never does.
+            try! fm.createDirectory(at: r.appendingPathComponent("late"), withIntermediateDirectories: true)
+            let h2 = DispatchSemaphore(value: 0), at2 = DispatchSemaphore(value: 0)
+            FinalTranscript.queue.async { at2.signal(); h2.wait(); _ = FinalTranscript.interrupted(); precondition(gone("late"), "drained during a call"); at2.signal() }
+            at2.wait(); Deletion.request("late", vault: true, root: r, exportDir: e, bin: b)
+            precondition(!FinalTranscript.interrupted() && !gone("late"), "not from another thread")
+            h2.signal(); at2.wait()
         }
         do {   // Defter clean-up: keep = oldest, mixed kinds only ask, companies never mix, stale in code, rejected stays rejected
             let ld = tmp.appendingPathComponent("ledger-review"); try? FileManager.default.createDirectory(at: ld, withIntermediateDirectories: true)

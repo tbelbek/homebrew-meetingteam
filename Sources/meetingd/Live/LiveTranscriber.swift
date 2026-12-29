@@ -381,7 +381,7 @@ final class LiveTranscriber {
         req.httpBody = Data(wav.path.utf8)
         let sem = DispatchSemaphore(value: 0)
         var out: (String, [(String, Double, Double)])?
-        URLSession.shared.dataTask(with: req) { data, resp, _ in
+        let task = URLSession.shared.dataTask(with: req) { data, resp, _ in
             defer { sem.signal() }
             guard (resp as? HTTPURLResponse)?.statusCode == 200, let data,
                   let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let text = o["text"] as? String,
@@ -390,8 +390,9 @@ final class LiveTranscriber {
                 guard w.count == 3, let t = w[0] as? String, let a = (w[1] as? NSNumber)?.doubleValue, let b = (w[2] as? NSNumber)?.doubleValue else { return nil }
                 return (t, a, b)
             })
-        }.resume()
-        sem.wait()
+        }
+        task.resume()
+        if FinalTranscript.wait(sem) != .done { task.cancel(); return nil }
         return out
     }
     /// The STT server answers at all (any HTTP status). Blocking, ≤ 2 s.
@@ -446,7 +447,7 @@ final class LiveTranscriber {
         let sem = DispatchSemaphore(value: 0)
         var result: String?
         var connectionLost = false
-        URLSession.shared.dataTask(with: req) { data, resp, err in
+        let task = URLSession.shared.dataTask(with: req) { data, resp, err in
             defer { sem.signal() }
             if let err = err as? URLError, err.code == .networkConnectionLost { connectionLost = true; return }
             if let err { Log.line("stt hatası: \(err.localizedDescription)"); return }
@@ -454,8 +455,9 @@ final class LiveTranscriber {
                 Log.line("stt hatası: HTTP \((resp as? HTTPURLResponse)?.statusCode ?? -1)"); return
             }
             result = String(decoding: data, as: UTF8.self)
-        }.resume()
-        sem.wait()
+        }
+        task.resume()
+        if FinalTranscript.wait(sem) != .done { task.cancel(); return nil }
         lost = connectionLost
         return result
     }

@@ -1,40 +1,34 @@
 #!/bin/bash
 # Run once after `brew install`, and again after every `brew upgrade meetingteam`.
-# Assembles ~/Applications/meetingteam.app from the brewed binary and signs it with a local identity
-# (so macOS keeps the permissions you grant across upgrades), then starts it.
+# Puts the prebuilt, signed app into ~/Applications and starts it.
 set -euo pipefail
 LIBEXEC="$(cd "$(dirname "$(realpath "$0")")/../libexec" && pwd)"
 APP="$HOME/Applications/meetingteam.app"
-STAGE="$(mktemp -d)/meetingteam.app"
-NAME=meetingteam-dev
+DATA="$HOME/Library/Application Support/meetingteam"
 
-mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources"
-cp "$LIBEXEC/meetingteam" "$STAGE/Contents/MacOS/meetingteam"
-cp "$LIBEXEC/Info.plist" "$STAGE/Contents/Info.plist"
-cp "$LIBEXEC/AppIcon.icns" "$LIBEXEC/AppIcon.png" "$STAGE/Contents/Resources/"
+if pgrep -x meetingteam >/dev/null && grep -qsE '"status" *: *"recording"' "$DATA"/meetings/*/meeting.json; then
+  echo "A meeting is being recorded. Run meetingteam-setup again when it is over."; exit 1
+fi
 
-# Output captured first: `grep -q` under pipefail can SIGPIPE the writer and read as "not found".
-IDS="$(security find-identity -p codesigning)"
-if ! grep -qF "\"$NAME\"" <<<"$IDS"; then
-  echo "Creating a local code-signing identity (once; macOS may ask for your login password)…"
-  "$LIBEXEC/make-signing-identity.sh" "$NAME"
-fi
-sign() { codesign --force --sign "$NAME" "$STAGE" && codesign --verify "$STAGE"; }
-if ! sign; then
-  echo "macOS didn't let codesign use the signing key. Let's fix that:"
-  if ! "$LIBEXEC/make-signing-identity.sh" "$NAME" || ! sign; then
-    echo "Signing failed, so nothing was changed: the installed app is still the old one (if there was one)."
-    echo "Run meetingteam-setup again in Terminal on this Mac's own screen (not over SSH)."
-    echo "If macOS asks whether codesign may use the key, click Always Allow."
-    exit 1
-  fi
-fi
+STAGE="$(mktemp -d)"
+ditto -x -k "$LIBEXEC/meetingteam-app.zip" "$STAGE"
+codesign --verify --strict "$STAGE/meetingteam.app"
+
+# macOS ties permissions to the signature. Up to 0.2.2 each Mac signed its own copy: its old permissions would still look
+# granted but not work, so they are cleared once and asked again.
+signer() { codesign -d -r- "$1" 2>/dev/null | sed -n 's/^designated => //p' || true; }
+RESET=""
+if [ -d "$APP" ] && [ "$(signer "$APP")" != "$(signer "$STAGE/meetingteam.app")" ]; then RESET=1; fi
 
 pkill -x meetingteam 2>/dev/null || true
 for i in $(seq 1 30); do pgrep -x meetingteam >/dev/null || break; sleep 0.5; done
 mkdir -p "$HOME/Applications" "$APP"
-rsync -a --delete "$STAGE/" "$APP/"      # in place: the same path keeps its permissions
-rm -rf "$(dirname "$STAGE")"
+rsync -a --delete "$STAGE/meetingteam.app/" "$APP/"
+rm -rf "$STAGE"
+if [ -n "$RESET" ]; then
+  tccutil reset All com.eliq.meetingteam >/dev/null 2>&1 || true
+  echo "The app's signature changed: please allow its permissions once more in the window that opens."
+fi
 open "$APP"
 echo "meetingteam started. To bring its window back at any time:  open ~/Applications/meetingteam.app"
 

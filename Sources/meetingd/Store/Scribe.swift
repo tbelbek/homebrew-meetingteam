@@ -60,7 +60,8 @@ enum Scribe {
         }
         let t = Date()
         let terms = Glossary.savedTerms(dir) ?? Glossary.keyterms(attendees: meta.calendar?.attendees ?? [], lang: Team.language(of: meta))
-        guard let (data, cost) = post(cut.url, key: key, lang: lang, diarize: source != "mic", terms: terms) else { return nil }
+        guard let (data, cost) = post(cut.url, key: key, lang: lang, diarize: source != "mic", terms: terms,
+                                      onAbort: { record(month: month, credits: estimate) }) else { return nil }   // may be billed all the same
         guard let raw = try? JSONDecoder().decode(Response.self, from: data), !raw.words.isEmpty else {
             Log.line("scribe: yanıt okunamadı, Whisper kullanılıyor: \(dir.lastPathComponent)"); return nil
         }
@@ -253,7 +254,7 @@ enum Scribe {
     }
 
     /// room.wav → AAC (billing is by duration: a smaller upload costs nothing), POST, (body, credits).
-    private static func post(_ wav: URL, key: String, lang: String?, diarize: Bool, terms: [String]) -> (Data, Int?)? {
+    private static func post(_ wav: URL, key: String, lang: String?, diarize: Bool, terms: [String], onAbort: () -> Void) -> (Data, Int?)? {
         let m4a = FileManager.default.temporaryDirectory.appendingPathComponent("meetingd-scribe-\(UUID().uuidString).m4a")
         defer { try? FileManager.default.removeItem(at: m4a) }
         let p = Process()
@@ -284,7 +285,7 @@ enum Scribe {
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         let sem = DispatchSemaphore(value: 0)
         var out: (Data, Int?)?
-        URLSession.shared.uploadTask(with: req, from: body) { data, resp, err in
+        let task = URLSession.shared.uploadTask(with: req, from: body) { data, resp, err in
             defer { sem.signal() }
             let h = resp as? HTTPURLResponse
             guard h?.statusCode == 200, let data else {
@@ -293,8 +294,9 @@ enum Scribe {
                 return
             }
             out = (data, h?.value(forHTTPHeaderField: "character-cost").flatMap { Int($0) })
-        }.resume()
-        sem.wait()
+        }
+        task.resume()
+        if FinalTranscript.wait(sem) != .done { task.cancel(); onAbort(); return nil }
         return out
     }
 }

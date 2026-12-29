@@ -10,8 +10,8 @@ Needs an Apple Silicon Mac, macOS 15 or later, [Homebrew](https://brew.sh) and t
 ## Install
     brew tap tbelbek/meetingteam
     brew trust --formula tbelbek/meetingteam/meetingteam
-    brew install meetingteam                # builds from source
-    meetingteam-setup                       # signed app in ~/Applications, starts it
+    brew install meetingteam                # prebuilt, nothing is compiled
+    meetingteam-setup                       # puts the app in ~/Applications, starts it
     brew services start meetingteam         # local speech engine (first start downloads ~0.5 GB)
 
 A window opens with what is still missing: permissions (Microphone, Screen & System Audio, Accessibility, Calendar,
@@ -22,6 +22,11 @@ its icon (a full menu bar hides it), open the app again and the window comes bac
 trusted in Claude Code (`~/.claude.json`), so background sessions don't stop on the trust question.
 
 Upgrade: `brew update && brew upgrade meetingteam && meetingteam-setup`
+Coming from 0.2.2 or older, macOS asks for the permissions once more (the app's signature changed); after that they stay.
+
+The app alone is also on the [releases page](https://github.com/tbelbek/homebrew-meetingteam/releases). It is not notarized by
+Apple: after a browser download, allow its first start in System Settings › Privacy & Security › Open Anyway. Without the
+Homebrew install there is no speech engine, so no transcripts.
 
 ## Meeting language
 Menu › Meeting language: English (default) or Türkçe. Recordings and transcripts then run in that language
@@ -53,4 +58,6 @@ Both steps are needed; audio is then sent to ElevenLabs:
 `scripts/install.sh` installs from a checkout; `swift build && .build/debug/meetingteam --selftest` runs the checks.
 Hotkeys: ⌃⌥⌘ + M (ask), B (bookmark), P (pause), H (past meetings), Y (in-person meeting).
 
-Release: bump `tag:` and `version` in `Formula/meetingteam.rb` and the version in `Resources/Info.plist`, commit, `git tag vX.Y.Z`, push branch and tag.
+Release (needs the release key): version in `Resources/Info.plist` and `RELEASE_NOTES.md`, commit, `git tag vX.Y.Z`, push only the tag,
+`scripts/release.sh vX.Y.Z`, wait for the smoke workflow, then `tag:`, `version`, the app's `url` and `sha256` in
+`Formula/meetingteam.rb`, commit, push main. Never replace a published zip: its checksum is in the formula.

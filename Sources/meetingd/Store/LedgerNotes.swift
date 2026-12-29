@@ -14,7 +14,7 @@ enum LedgerNotes {
         let ts: String, m: String
     }
     static var fileName: String { "notes-\(Machine.slug).jsonl" }
-    private static let lock = NSLock()
+    static let lock = NSLock()
     private static var current: [String: [Rec]] = [:]   // by entry id, for the UI; refreshed with the History window
 
     static func load(in dir: URL = MeetingExport.dir) -> [Rec] {

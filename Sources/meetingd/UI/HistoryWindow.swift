@@ -208,7 +208,7 @@ final class HistoryModel: ObservableObject {
 
     func reload() {
         let r = HistoryIndex.load()
-        all = r.meetings
+        all = r.meetings.filter { !Deletion.isPending($0.id) }
         ledger = r.ledger
         credits = Scribe.usage()
         review = LedgerReview.latest()
@@ -434,7 +434,11 @@ final class HistoryModel: ObservableObject {
     func regenerate(_ m: HistoryMeeting) {
         guard let d = regenerableDir(m) else { message = "Can't regenerate: the finished recording isn't on this Mac"; return }
         message = "Regenerating the transcript and summary…"
-        onRegenerate?(d) { [weak self] ok in self?.reload(); self?.message = ok ? "Summary regenerated" : "Couldn't regenerate the summary (see the log)" }
+        onRegenerate?(d) { [weak self] ok in
+            self?.reload()
+            guard FileManager.default.fileExists(atPath: d.path) else { return }   // deleted meanwhile
+            self?.message = ok ? "Summary regenerated" : "Couldn't regenerate the summary (see the log)"
+        }
     }
     func research(_ m: HistoryMeeting) {
         message = onResearch?(m) == true ? (Team.personal ? "Research session opened (in the Claude app)" : "Researching with Claude — the notes open when ready") : "Couldn't start research"
@@ -442,7 +446,7 @@ final class HistoryModel: ObservableObject {
     func image(_ i: MeetingExport.Item) -> URL? { i.image.map { exportDir.appendingPathComponent($0) } }
 
     /// "Sil": after a confirmation, to the Trash — the vault's
-    /// <id>.json/.md and its images, and the recording on this Mac. Ledger entries stay.
+    /// <id>.json/.md and its images, and the recording on this Mac. Its Ledger entries go too.
     func delete(_ m: HistoryMeeting) {
         let local = localDir(m)
         let a = NSAlert()
@@ -454,10 +458,13 @@ final class HistoryModel: ObservableObject {
         a.addButton(withTitle: "Delete").hasDestructiveAction = true
         a.addButton(withTitle: "Cancel")
         guard a.runModal() == .alertFirstButtonReturn else { return }
-        FinalTranscript.queue.sync { _ = Deletion.delete(m.id, vault: true) }   // with the final passes: never mid-write
+        Deletion.request(m.id, vault: true) { [weak self] error in
+            self?.reload()
+            self?.message = error.map { "Couldn't delete: \($0)" } ?? "Deleted (30 days in the trash folder)"
+        }
         selected = nil
         reload()
-        message = "Deleted (30 days in the trash folder)"
+        message = "Deleting…"
     }
 }
 
